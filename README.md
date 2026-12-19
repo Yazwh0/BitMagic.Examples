@@ -24,7 +24,7 @@ Uses C# to generate sine tables at compile time, then uses them to move a sprite
 
 ## [NuGet](NuGet/README.md)
 
-References a NuGet package from a `.bmasm` file, using ImageSharp to convert an image to the X16 palette as part of the build.
+References a NuGet package from a `.bmasm` file, using StbImageSharp to load an image and convert it to the X16 palette as part of the build.
 
 ## [FX Cache](FX/Cache/README.md)
 

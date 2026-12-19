@@ -1,6 +1,6 @@
 # NuGet
 
-How to use a NuGet package in a BitMagic project. The example uses [ImageSharp](https://sixlabors.com/products/imagesharp/) to convert an image to the X16 palette while the program is built, then displays it.
+How to use a NuGet package in a BitMagic project. The example uses [StbImageSharp](https://github.com/StbSharp/StbImageSharp) to load an image while the program is built, converts it to the X16 palette, then displays it.
 
 ## How to run it
 
@@ -11,31 +11,27 @@ Open the folder in VSCode and press `F5`. The build converts `assets/m65.png` an
 The first line of `src/main.bmasm` references the package:
 
 ```bmasm
-nuget SixLabors.ImageSharp, 3.0.2;
+nuget StbImageSharp, 2.30.15;
 ```
 
-This downloads version 3.0.2 of `SixLabors.ImageSharp` from NuGet and puts its DLLs in the `bin` folder with the rest of the build output. It also loads the assembly, so there's nothing else to reference. Leave out the version number to use the latest one.
+This downloads version 2.30.15 of `StbImageSharp` from NuGet and puts its DLLs in the `bin` folder with the rest of the build output. It also loads the assembly, so there's nothing else to reference. Leave out the version number to use the latest one.
 
 The reference doesn't have to be on the first line, but the top of the file is a good place for it. Your code will still need `using` statements:
 
 ```bmasm
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Processing;
-using SixLabors.ImageSharp.Processing.Processors.Quantization;
-using SixLabors.ImageSharp.PixelFormats;
+using StbImageSharp;
 ```
 
 ## Converting the image
 
-These lines near the start of the file load the image, resize it to 320x240, reduce it to the X16's default palette and write the result as a binary file:
+These lines near the start of the file load the image, convert it to a 320x240 image in the X16's default palette and write the result as a binary file:
 
 ```bmasm
-    var image = Image.Load<Rgba32>(@"..\assets\m65.png");
-    image.Mutate(i => i.Resize(320, 240).Quantize(new PaletteQuantizer(palette)));
-    File.WriteAllBytes(@$"..\sdcard\{filename}", GetX16Image(image, palette));
+    var image = ImageResult.FromMemory(File.ReadAllBytes(@"..\assets\m65.png"), ColorComponents.RedGreenBlue);
+    File.WriteAllBytes(@$"..\sdcard\{filename}", GetX16Image(image, 320, 240, colours));
 ```
 
-The default palette is the `int` array `colours`. One helper method turns it into the `Color` objects ImageSharp needs. A second looks up each pixel's `Color` to find its palette index, which gives one byte per pixel.
+StbImageSharp decodes the PNG into an array of RGB bytes. The default palette is the `int` array `colours`. `GetX16Image` scales the image down by averaging blocks of pixels, then picks the closest palette entry for each one, using Floyd-Steinberg dithering to spread the error to the neighbouring pixels. That gives one byte per pixel.
 
 `project.json` adds the `sdcard` folder to the emulator's SD card, so the program can load the file.
 

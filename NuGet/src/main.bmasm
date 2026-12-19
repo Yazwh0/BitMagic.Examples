@@ -1,8 +1,5 @@
-nuget SixLabors.ImageSharp, 3.0.2;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Processing;
-using SixLabors.ImageSharp.Processing.Processors.Quantization;
-using SixLabors.ImageSharp.PixelFormats;
+nuget StbImageSharp, 2.30.15;
+using StbImageSharp;
 using System.IO;
 
 import BM="BM.bmasm";
@@ -10,12 +7,10 @@ import BM="BM.bmasm";
 .machine CommanderX16R42
 
     var colours = new int[] { 0x000, 0xfff, 0x800, 0xafe, 0xc4c, 0x0c5, 0x00a, 0xee7, 0xd85, 0x640, 0xf77, 0x333, 0x777, 0xaf6, 0x08f, 0xbbb, 0x000, 0x111, 0x222, 0x333, 0x444, 0x555, 0x666, 0x777, 0x888, 0x999, 0xaaa, 0xbbb, 0xccc, 0xddd, 0xeee, 0xfff, 0x211, 0x433, 0x644, 0x866, 0xa88, 0xc99, 0xfbb, 0x211, 0x422, 0x633, 0x844, 0xa55, 0xc66, 0xf77, 0x200, 0x411, 0x611, 0x822, 0xa22, 0xc33, 0xf33, 0x200, 0x400, 0x600, 0x800, 0xa00, 0xc00, 0xf00, 0x221, 0x443, 0x664, 0x886, 0xaa8, 0xcc9, 0xfeb, 0x211, 0x432, 0x653, 0x874, 0xa95, 0xcb6, 0xfd7, 0x210, 0x431, 0x651, 0x862, 0xa82, 0xca3, 0xfc3, 0x210, 0x430, 0x640, 0x860, 0xa80, 0xc90, 0xfb0, 0x121, 0x343, 0x564, 0x786, 0x9a8, 0xbc9, 0xdfb, 0x121, 0x342, 0x463, 0x684, 0x8a5, 0x9c6, 0xbf7, 0x120, 0x241, 0x461, 0x582, 0x6a2, 0x8c3, 0x9f3, 0x120, 0x240, 0x360, 0x480, 0x5a0, 0x6c0, 0x7f0, 0x121, 0x343, 0x465, 0x686, 0x8a8, 0x9ca, 0xbfc, 0x121, 0x242, 0x364, 0x485, 0x5a6, 0x6c8, 0x7f9, 0x020, 0x141, 0x162, 0x283, 0x2a4, 0x3c5, 0x3f6, 0x020, 0x041, 0x061, 0x082, 0x0a2, 0x0c3, 0x0f3, 0x122, 0x344, 0x466, 0x688, 0x8aa, 0x9cc, 0xbff, 0x122, 0x244, 0x366, 0x488, 0x5aa, 0x6cc, 0x7ff, 0x022, 0x144, 0x166, 0x288, 0x2aa, 0x3cc, 0x3ff, 0x022, 0x044, 0x066, 0x088, 0x0aa, 0x0cc, 0x0ff, 0x112, 0x334, 0x456, 0x668, 0x88a, 0x9ac, 0xbcf, 0x112, 0x224, 0x346, 0x458, 0x56a, 0x68c, 0x79f, 0x002, 0x114, 0x126, 0x238, 0x24a, 0x35c, 0x36f, 0x002, 0x014, 0x016, 0x028, 0x02a, 0x03c, 0x03f, 0x112, 0x334, 0x546, 0x768, 0x98a, 0xb9c, 0xdbf, 0x112, 0x324, 0x436, 0x648, 0x85a, 0x96c, 0xb7f, 0x102, 0x214, 0x416, 0x528, 0x62a, 0x83c, 0x93f, 0x102, 0x204, 0x306, 0x408, 0x50a, 0x60c, 0x70f, 0x212, 0x434, 0x646, 0x868, 0xa8a, 0xc9c, 0xfbe, 0x211, 0x423, 0x635, 0x847, 0xa59, 0xc6b, 0xf7d, 0x201, 0x413, 0x615, 0x826, 0xa28, 0xc3a, 0xf3c, 0x201, 0x403, 0x604, 0x806, 0xa08, 0xc09, 0xf0b };
-    var palette = GetPalette(colours);
     var filename = "IMAGE.BIN";
 
-    var image = Image.Load<Rgba32>(@"..\assets\m65.png");
-    image.Mutate(i => i.Resize(320, 240).Quantize(new PaletteQuantizer(palette)));
-    File.WriteAllBytes(@$"..\sdcard\{filename}", GetX16Image(image, palette));
+    var image = ImageResult.FromMemory(File.ReadAllBytes(@"..\assets\m65.png"), ColorComponents.RedGreenBlue);
+    File.WriteAllBytes(@$"..\sdcard\{filename}", GetX16Image(image, 320, 240, colours));
 
     BM.X16Header();
 
@@ -69,39 +64,97 @@ import BM="BM.bmasm";
 .filename:
     BM.Bytes(filename);
 
-ReadOnlyMemory<Color> GetPalette(int[] palette)
+// Scales the image down by averaging each block of source pixels, then picks the closest palette entry for each one,
+// using Floyd-Steinberg dithering to spread the error to the neighbouring pixels.
+byte[] GetX16Image(ImageResult image, int width, int height, int[] palette)
 {
-    var arr = palette.Select(i => new Color(new Rgba32(
-        (byte)(((i & 0xf00) >> 8) + ((i & 0xf00) >> 4)),
-        (byte)(((i & 0x0f0) >> 4) + ((i & 0x0f0)     )),
-        (byte)(((i & 0x00f) << 4) + ((i & 0x00f)     ))
-        ))).ToArray();
-    return new ReadOnlyMemory<Color>(arr);
+    var scaled = new int[width * height * 3];
+    var index = 0;
+
+    for(var y = 0; y < height; y++)
+    {
+        var top = y * image.Height / height;
+        var bottom = Math.Max(top + 1, (y + 1) * image.Height / height);
+
+        for(var x = 0; x < width; x++)
+        {
+            var left = x * image.Width / width;
+            var right = Math.Max(left + 1, (x + 1) * image.Width / width);
+
+            int r = 0, g = 0, b = 0;
+            for(var sy = top; sy < bottom; sy++)
+            {
+                for(var sx = left; sx < right; sx++)
+                {
+                    var i = (sy * image.Width + sx) * 3;
+                    r += image.Data[i];
+                    g += image.Data[i + 1];
+                    b += image.Data[i + 2];
+                }
+            }
+
+            var count = (bottom - top) * (right - left);
+            scaled[index++] = r / count;
+            scaled[index++] = g / count;
+            scaled[index++] = b / count;
+        }
+    }
+
+    var toReturn = new byte[width * height];
+
+    for(var y = 0; y < height; y++)
+    {
+        for(var x = 0; x < width; x++)
+        {
+            var i = (y * width + x) * 3;
+            for(var c = 0; c < 3; c++)
+                scaled[i + c] = Math.Clamp(scaled[i + c], 0, 255);
+
+            var colour = ClosestColour(scaled[i], scaled[i + 1], scaled[i + 2], palette);
+            toReturn[y * width + x] = colour;
+
+            for(var c = 0; c < 3; c++)
+            {
+                var error = scaled[i + c] - PaletteChannel(palette[colour], c);
+
+                if (x + 1 < width)
+                    scaled[i + 3 + c] += error * 7 / 16;
+                if (y + 1 < height)
+                {
+                    if (x > 0)
+                        scaled[i + (width - 1) * 3 + c] += error * 3 / 16;
+                    scaled[i + width * 3 + c] += error * 5 / 16;
+                    if (x + 1 < width)
+                        scaled[i + (width + 1) * 3 + c] += error / 16;
+                }
+            }
+        }
+    }
+
+    return toReturn;
 }
 
-byte[] GetX16Image(Image<Rgba32> image, ReadOnlyMemory<Color> palette)
+// palette entries are $RGB, 4 bits per channel. channel 0 is red, 1 green, 2 blue.
+int PaletteChannel(int colour, int channel) => ((colour >> ((2 - channel) * 4)) & 0xf) * 17;
+
+byte ClosestColour(int r, int g, int b, int[] palette)
 {
-    var index = 0;
-    var lookup = new Dictionary<Color, int>();
-    var toReturn = new byte[240 * 320];
+    var best = 0;
+    var bestDistance = int.MaxValue;
 
     for(var i = 0; i < palette.Length; i++)
     {
-        if (!lookup.ContainsKey(palette.Span[i]))
-            lookup.Add(palette.Span[i], i);
+        var dr = r - PaletteChannel(palette[i], 0);
+        var dg = g - PaletteChannel(palette[i], 1);
+        var db = b - PaletteChannel(palette[i], 2);
+        var distance = dr * dr + dg * dg + db * db;
+
+        if (distance < bestDistance)
+        {
+            best = i;
+            bestDistance = distance;
+        }
     }
 
-    image.ProcessPixelRows(a => {
-        for(var i = 0; i < a.Height; i++)
-        {
-            var row = a.GetRowSpan(i);
-            for(var x = 0; x < row.Length; x++)
-            {
-                ref Rgba32 pixel = ref row[x];
-                toReturn[index++] = (byte)lookup[pixel];
-            }
-        }
-    });
-
-    return toReturn;
+    return (byte)best;
 }
