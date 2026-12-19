@@ -4,3 +4,6 @@
 *.zip
 CLAUDE.md
 bitmagic-debug-session.json
+*.prg
+*.PRG
+*.sdcard
