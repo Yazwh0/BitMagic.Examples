@@ -19,6 +19,10 @@
   "sdCardFiles": [
     {
       "source": "*.txt"
+    },
+    {
+      "source": "linebench.prg"
     }
-  ]
+  ],
+  "sdCardOutput": "test.sdcard"
 }
