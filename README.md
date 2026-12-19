@@ -42,6 +42,10 @@ A proof of concept for passing parameters to a machine code program from the BAS
 
 How to write your own ROM code with BitMagic, and how to debug the official X16Community ROM.
 
+## [BitBench](https://github.com/Yazwh0/BitBench)
+
+A proof of concept task switching and text based windowing system.
+
 ## [cc65 Library](Cc65Library/README.md)
 
 Imports a library built with cc65 into a BitMagic project, using ZSMKit to play music.
@@ -53,7 +57,3 @@ A simple application written in ca65 and debugged in BitMagic using the `ld65` d
 ## [Dream Tracker](Ca65DreamTracker/readme.md)
 
 A much larger ca65 application: Dream Tracker, debugged in BitMagic.
-
-## [BitBench](https://github.com/Yazwh0/BitBench)
-
-A proof of concept task switching and text based windowing system.
