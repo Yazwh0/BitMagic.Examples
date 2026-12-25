@@ -18,6 +18,10 @@ An over engineered Hello World! Five different ways to print `HELLO WORLD!`, eac
 
 A small text library that keeps most of itself private, and exports an operand label so `main` can change what it prints.
 
+## [Structs](Structs/README.md)
+
+Four balls bouncing round the text screen, kept in an array of structs and walked with a struct pointer.
+
 ## [Data Generation](DataGeneration/README.md)
 
 Uses C# to generate sine tables at compile time, then uses them to move a sprite around the screen.
