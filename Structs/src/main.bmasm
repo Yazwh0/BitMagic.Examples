@@ -1,0 +1,122 @@
+import BM="bm.bmasm";
+
+BM.X16Header();
+
+; One ball on the text screen: where it is, which way it's going, and how it looks.
+.struct Ball
+    .padvar byte  x
+    .padvar byte  y
+    .padvar sbyte dx
+    .padvar sbyte dy
+    .padvar byte  char          ; screen code
+    .padvar byte  colour        ; background in the top nibble, foreground in the bottom
+.endstruct
+
+.const BALL_COUNT = 4
+.const WIDTH = 80
+.const HEIGHT = 60
+
+.segment ZP $22
+    .padvar Ball ptr current    ; the ball being moved
+    .padvar byte count          ; balls left to move this frame
+.endsegment
+
+.proc main
+    lda #$93                    ; clear the screen
+    jsr CHROUT
+
+.frame:
+    wai                         ; wait for the next interrupt, the vertical blank
+
+    lda #<balls                 ; point at the first ball
+    sta current
+    lda #>balls
+    sta current + 1
+    lda #BALL_COUNT
+    sta count
+
+.next:
+    lda #$20                    ; rub it out with a space
+    jsr draw
+    jsr move
+    ldy #Ball:char              ; and draw it where it is now
+    lda (current),y
+    jsr draw
+
+    clc                         ; on to the next ball
+    lda current
+    adc #Ball:structsize
+    sta current
+    lda current + 1
+    adc #0
+    sta current + 1
+
+    dec count
+    bne next
+    jmp frame
+.endproc
+
+; Moves the ball current points at, turning round at the edges of the screen.
+.proc move
+    ldy #Ball:x
+    lda (current),y
+    clc
+    ldy #Ball:dx
+    adc (current),y
+    cmp #WIDTH                  ; off either edge: -1 is $ff, so both are >= WIDTH
+    bcc x_ok
+    lda (current),y             ; turn round, dx = -dx
+    eor #$ff
+    clc
+    adc #1
+    sta (current),y
+    bra y_axis
+.x_ok:
+    ldy #Ball:x
+    sta (current),y
+
+.y_axis:
+    ldy #Ball:y
+    lda (current),y
+    clc
+    ldy #Ball:dy
+    adc (current),y
+    cmp #HEIGHT
+    bcc y_ok
+    lda (current),y
+    eor #$ff
+    clc
+    adc #1
+    sta (current),y
+    rts
+.y_ok:
+    ldy #Ball:y
+    sta (current),y
+    rts
+.endproc
+
+; Writes the character in a, in the ball's colour, at the ball's position. The text screen is at $1B000 in VRAM,
+; 256 bytes a row, and two bytes a cell: the character, then its colour.
+.proc draw
+    pha
+    ldy #Ball:x
+    lda (current),y
+    asl
+    sta VERA:ADDRx_L
+    ldy #Ball:y
+    lda (current),y
+    clc
+    adc #$b0
+    sta VERA:ADDRx_M
+    lda #$11                    ; bank 1, step 1
+    sta VERA:ADDRx_H
+    pla
+    sta VERA:DATA0
+    ldy #Ball:colour
+    lda (current),y
+    sta VERA:DATA0
+    rts
+.endproc
+
+; x, y, dx, dy, char, colour: one group a ball
+    .var Ball[4] balls = (10, 5, 1, 1, $51, $61), (40, 20, -1, 1, $51, $67), (70, 40, 1, -1, $51, $65), (25, 50, -1, -1, $51, $62)
