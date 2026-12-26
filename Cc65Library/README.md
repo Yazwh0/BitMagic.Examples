@@ -51,33 +51,7 @@ The library's routines are then in the `zsm` scope:
     jsr zsm:zsm_init_engine
 ```
 
-The imported object has three methods.
-
-### Parse
-
-`Cc65Obj Parse(string filename, string scopeName, string sourcePath)`
-
-Loads a library file and returns the object that represents it.
-
-| Name | Type | Optional | Description |
-| ---- | ---- | -------- | ----------- |
-| `filename` | string | No | The `.lib` file to load. |
-| `scopeName` | string | No | The scope to put the library's exports in, to keep them apart from your code. |
-| `sourcePath` | string | No | The base path for the library's source. If the library was built with debug information, BitMagic can step into the original code. |
-
-### Code
-
-`void Code(string segmentName, Cc65Obj lib)`
-
-Writes the code for a segment of the library. Check the library's documentation for the segment names it uses.
-
-Note: `segmentName` is the library's segment name, not a segment in the BitMagic project.
-
-### Exports
-
-`void Exports(Cc65Obj lib)`
-
-Writes the library's exports, such as the addresses of its routines and variables, into the scope given to `Parse`.
+See [Using cc65 Libraries in BitMagic](https://bitmagic.org/ca65/libraries) for `Parse`, `Code` and `Exports`.
 
 ## Debugging the library
 
