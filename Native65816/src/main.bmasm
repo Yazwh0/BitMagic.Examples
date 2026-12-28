@@ -1,0 +1,231 @@
+import BM="bm.bmasm";
+
+BM.X16Header();
+
+; One ball. Positions and speeds are in sixteenths of a pixel, so they need all 16 bits.
+.struct Ball
+    .padvar ushort x
+    .padvar ushort y
+    .padvar short  dx
+    .padvar short  dy
+    .padvar short  bounce       ; its speed as it leaves the floor, negative as that's up
+    .padvar ushort look         ; the last two bytes of its sprite: in front, 32x32, and which colours
+.endstruct
+
+.const BALL_COUNT = 6
+.const GRAVITY = 3              ; added to dy each frame
+.const WALL = (640 - 32) * 16
+.const FLOOR = (480 - 32) * 16
+
+; where things are in VRAM, all in its second 64K
+.const IMAGE = $3000
+.const PALETTE = $fa40          ; colours 32 on, the text uses the ones before
+.const SPRITES = $fc08          ; sprite 1 on, 0 is the mouse
+
+.proc main
+    clc                         ; to native mode. This swaps the carry with the emulation flag, which starts set,
+    xce                         ; so the carry comes back set. A 65C02 does nothing, and it stays clear
+    bcs is_65816
+
+    ldx #<needs_65816
+    ldy #>needs_65816
+    jmp print                   ; and back to BASIC
+
+.is_65816:
+    ldx #<title                 ; the registers are still 8 bit, as the kernal needs
+    ldy #>title
+    jsr print
+
+    lda VERA:DC_VIDEO
+    ora #$40                    ; sprites on
+    sta VERA:DC_VIDEO
+
+    rep #$30                    ; A, X and Y are 16 bit from here
+    jsr load_graphics
+
+.frame:
+    wai                         ; for the next interrupt, the vertical blank
+    jsr draw
+    jsr move
+    bra frame
+.endproc
+
+; Moves each ball, turning it round at the walls and bouncing it off the floor.
+.proc move a16 i16
+    lda #balls
+.next:
+    tcd                         ; the direct page starts at this ball, so Ball:x is its x
+
+    clc
+    lda Ball:x
+    adc Ball:dx
+    cmp #WALL                   ; off either side: less than 0 is a big number, so both are >= WALL
+    bcc x_ok
+    lda #0                      ; turn round, dx = -dx
+    sec
+    sbc Ball:dx
+    sta Ball:dx
+    bra fall
+.x_ok:
+    sta Ball:x
+
+.fall:
+    clc
+    lda Ball:dy
+    adc #GRAVITY
+    sta Ball:dy
+    clc
+    adc Ball:y
+    cmp #FLOOR
+    bcc y_ok
+    lda Ball:bounce
+    sta Ball:dy
+    lda #FLOOR
+.y_ok:
+    sta Ball:y
+
+    tdc                         ; on to the next ball
+    clc
+    adc #Ball:structsize
+    cmp #balls + Ball:structsize * BALL_COUNT
+    bne next
+
+    lda #0                      ; the kernal needs the direct page back at the start
+    tcd
+    rts
+.endproc
+
+; Writes each ball's sprite, all eight bytes of it with four stores.
+.proc draw a16 i16
+    lda #SPRITES
+    jsr set_vram
+
+    lda #balls
+.next:
+    tcd
+
+    lda #$0800 + (IMAGE >> 5)   ; where the image is in VRAM, 4 bits a pixel
+    sta VERA:DATA0
+
+    lda Ball:x                  ; from sixteenths to pixels
+    lsr
+    lsr
+    lsr
+    lsr
+    sta VERA:DATA0
+
+    lda Ball:y
+    lsr
+    lsr
+    lsr
+    lsr
+    sta VERA:DATA0
+
+    lda Ball:look
+    sta VERA:DATA0
+
+    tdc
+    clc
+    adc #Ball:structsize
+    cmp #balls + Ball:structsize * BALL_COUNT
+    bne next
+
+    lda #0
+    tcd
+    rts
+.endproc
+
+.proc load_graphics a16 i16
+    lda #IMAGE
+    jsr set_vram
+    ldx #image
+    ldy #32 * 32 / 4            ; four pixels a time
+    jsr copy
+
+    lda #PALETTE
+    jsr set_vram
+    ldx #palette
+    ldy #16 * BALL_COUNT
+    jmp copy
+.endproc
+
+; Copies y words from x to VRAM.
+.proc copy a16 i16
+    lda $0000,x
+    sta VERA:DATA0
+    inx
+    inx
+    dey
+    bne copy
+    rts
+.endproc
+
+; Points DATA0 at a in VRAM's second 64K and DATA1 at the byte after it, both going up in twos. DATA1 is the address after
+; DATA0, so a 16 bit store to DATA0 writes them both, and that's two bytes of VRAM.
+.proc set_vram a16 i16
+    tax
+    sep #$20                    ; VERA's other registers are a byte each
+    stz VERA:CTRL
+    stx VERA:ADDRx_L            ; and ADDRx_M, as X is still 16 bit
+    lda #$21
+    sta VERA:ADDRx_H
+
+    lda #1                      ; the same for DATA1
+    sta VERA:CTRL
+    inx
+    stx VERA:ADDRx_L
+    lda #$21
+    sta VERA:ADDRx_H
+
+    stz VERA:CTRL
+    rep #$20
+    rts
+.endproc
+
+; Prints the text at x (low) and y (high), which ends with a 0. This has to run on a 65C02 too.
+.proc print
+    stx $22
+    sty $23
+    ldy #0
+.next:
+    lda ($22),y
+    beq done
+    jsr CHROUT
+    iny
+    bne next
+.done:
+    rts
+.endproc
+
+.title:
+    .byte $93
+    BM.Petscii("65816: SIX BALLS, WITH 16 BIT MATHS");
+.needs_65816:
+    BM.Petscii("THIS NEEDS A 65816, AND YOU HAVE A 65C02");
+
+; x, y, dx, dy, bounce, look: one group a ball
+    .var Ball[6] balls = (800, 900, 21, 0, -200, $a20c), (2400, 5000, -13, 0, -120, $a30c), (4000, 2500, 30, 0, -175, $a40c), (5600, 6000, -26, 0, -95, $a50c), (7200, 1500, 17, 0, -190, $a60c), (8800, 4000, -35, 0, -145, $a70c)
+
+; A ball lit from the top left: 0 is see through, then 1 to 15 from dark to light.
+.image:
+    var pixels = new List<int>();
+    for (var row = 0; row < 32; row++)
+    {
+        for (var column = 0; column < 32; column++)
+        {
+            var across = (column - 15.5) / 16;
+            var down = (row - 15.5) / 16;
+            var distance = across * across + down * down;
+            var light = Math.Sqrt(Math.Max(0, 1 - distance)) * 0.65 - across * 0.5 - down * 0.57;
+            pixels.Add(distance > 1 ? 0 : 1 + (int)(Math.Clamp(light, 0, 0.999) * 15));
+        }
+    }
+    BM.Bytes(pixels.Chunk(2).Select(i => i[0] * 16 + i[1]));
+
+; 15 shades of each colour, going to white at the end.
+.palette:
+    foreach (var (red, green, blue) in new[] { (15, 2, 2), (15, 8, 0), (14, 13, 0), (1, 12, 3), (2, 7, 15), (11, 3, 15) })
+    {
+        int Shade(int colour, int shade) => shade < 12 ? colour * (shade + 2) / 14 : colour + (15 - colour) * (shade - 11) / 5;
+        BM.Words(Enumerable.Range(0, 16).Select(i => (ushort)(Shade(red, i) << 8 | Shade(green, i) << 4 | Shade(blue, i))));
+    }
