@@ -22,6 +22,14 @@ A small text library that keeps most of itself private, and exports an operand l
 
 Four balls bouncing round the text screen, kept in an array of structs and walked with a struct pointer.
 
+## [Native 65816](Native65816/README.md)
+
+Six balls bouncing off the bottom of the screen, on a 65816 in native mode with 16 bit registers.
+
+## [65816 Check](Native65816Check/README.md)
+
+Checks the 65816 in a real X16 against the one in BitMagic's emulator, and shows what's different.
+
 ## [Data Generation](DataGeneration/README.md)
 
 Uses C# to generate sine tables at compile time, then uses them to move a sprite around the screen.

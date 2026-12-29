@@ -1,0 +1,743 @@
+import BM="bm.bmasm";
+
+; Runs on an X16 with a 65816 and checks it against BitMagic's. Each check leaves a 16 bit number in got, and the table says
+; what the emulator gets.
+
+    var checks = new (string Name, string Proc, int Wanted)[]
+    {
+        ("CPU", "0", 0),
+        ("8 BIT A KEEPS THE TOP HALF",       "a_keeps",       0x1256),
+        ("8 BIT X LOSES THE TOP HALF",       "x_loses",       0x0034),
+        ("16 BIT DECIMAL",                   "decimal_add",   0x6912),
+        ("DIRECT PAGE MOVES",                "page_moves",    0xbeef),
+        ("STACK OUT OF PAGE 1",              "stack_moves",   0xcafe),
+        ("STACK RELATIVE (1,S),Y",           "stack_pointer", 0x4433),
+        ("MVN AND MVP",                      "block_moves",   0x3412),
+        ("THE BANK IS IGNORED",              "bank_ignored",  0xbeef),
+        ("JSL, RTL AND JSR (TABLE,X)",       "calls",         0x0111),
+        ("PEA, PEI AND PER",                 "pushes",        0x0000),
+        ("REGISTERS AFTER 3 INTERRUPTS",     "interrupts",    0x0003),
+
+        ("CLOCKS, FOR 8 OF EACH", "0", 0),
+        ("LDA $1234, 8 BIT",                 "time_lda8",     8 * 4),
+        ("LDA $1234, 16 BIT",                "time_lda16",    8 * 5),
+        ("LDA $12, PAGE AT $3000",           "time_page",     8 * 3),
+        ("LDA $12, PAGE AT $3001",           "time_page1",    8 * 4),
+        ("LDA $3000,X, 8 BIT X",             "time_x8",       8 * 4),
+        ("LDA $3000,X, 16 BIT X",            "time_x16",      8 * 5),
+        ("INC $3000, 16 BIT",                "time_inc",      8 * 8),
+        ("REP AND XBA",                      "time_rep",      8 * 6),
+        ("JSL AND RTL",                      "time_jsl",      8 * 14),
+        ("MVN, 8 BYTES",                     "time_mvn",      8 * 7),
+
+        ("THE BUS", "0", 0),
+        ("IDLE CLOCK OF A LOAD READS THE VIA",  "idle_load",  0x0000),
+        ("IDLE CLOCK OF A STORE READS THE VIA", "idle_store", 0x0000),
+
+        ("VERA (NEEDS 48.0.110 OR LATER)", "0", 0),
+        ("STA DATA0, 16 BIT",                "vera_store",    0x3412),
+        ("LDA DATA0, 16 BIT",                "vera_load",     0x3412),
+        ("LDA $9F13,X, 16 BIT X, READS TWICE",  "vera_idle",  0x0002),
+        ("INC DATA0, NATIVE MODE",           "vera_inc",      0x1222),
+        ("INC DATA0, EMULATION MODE",        "vera_inc_e",    0x1211),
+    };
+
+.const T1 = $9f04               ; VIA 1's first timer, which counts clocks
+.const T1_HIGH = $9f05
+.const VIA_FLAGS = $9f0d
+.const SCRATCH = $3000
+
+BM.X16Header();
+
+    .constvar ushort got $22
+    .constvar ushort wanted $24
+    .constvar ushort text $26
+    .constvar ushort saved_stack $28
+    .constvar byte before $2a
+    .constvar byte after $2b
+    .constvar byte entry $2c
+    .constvar byte failed $2d
+    .constvar ushort number $2e
+    .constvar ushort work $30   ; and the two bytes after, for a long pointer
+
+.proc main
+    clc                         ; to native mode. A 65C02 does nothing for the xce, and the carry stays clear
+    xce
+    bcs is_65816
+    ldx #<needs_65816
+    ldy #>needs_65816
+    jmp print
+
+.is_65816:
+    ldx #<title
+    ldy #>title
+    jsr print
+
+    stz failed
+    stz entry
+.next:
+    ldx entry
+    lda names,x
+    ldy names+1,x
+    tax
+    jsr print
+
+    ldx entry
+    lda procs,x
+    ora procs+1,x
+    beq carry_on                ; a heading
+
+    jsr (procs,x)
+
+    ldx entry
+    rep #$20
+    lda results,x
+    sta wanted
+    cmp got
+    sep #$20
+    bne wrong
+
+    ldx #<pass
+    ldy #>pass
+    jsr print
+    bra carry_on
+
+.wrong:
+    inc failed
+    ldx #<fail
+    ldy #>fail
+    jsr print
+    ldx got
+    ldy got+1
+    jsr print_hex
+    ldx #<instead
+    ldy #>instead
+    jsr print
+    ldx wanted
+    ldy wanted+1
+    jsr print_hex
+
+.carry_on:
+    lda #$0d
+    jsr CHROUT
+    inc entry
+    inc entry
+    lda entry
+    cmp #@(checks.Length * 2)
+    bne next
+
+    ldx #<all_pass
+    ldy #>all_pass
+    lda failed
+    beq print_end
+    ldx #<some_fail
+    ldy #>some_fail
+.print_end:
+    jsr print
+    sec                         ; back to emulation mode for BASIC
+    xce
+    rts
+.endproc
+
+; ---- the CPU. Each is called in native mode with 8 bit registers, and leaves got ----
+
+.proc a_keeps
+    rep #$20
+    lda #$1234
+    sep #$20
+    lda #$56
+    rep #$20
+    sta got
+    sep #$20
+    rts
+.endproc
+
+.proc x_loses
+    rep #$30
+    ldx #$1234
+    sep #$10
+    rep #$10
+    stx got
+    sep #$30
+    rts
+.endproc
+
+.proc decimal_add
+    rep #$20
+    sed
+    clc
+    lda #$1234
+    adc #$5678
+    cld
+    sta got
+    sep #$20
+    rts
+.endproc
+
+.proc page_moves
+    rep #$20
+    lda #$beef
+    sta SCRATCH + $33
+    lda #SCRATCH + $21
+    tcd
+    lda.b $12
+    pea $0000
+    pld
+    sta got
+    sep #$20
+    rts
+.endproc
+
+.proc stack_moves
+    sei                         ; the kernal's interrupt needs the stack in page 1
+    rep #$30
+    tsc
+    sta saved_stack
+    lda #$4000
+    tcs
+    pea $cafe
+    lda $3fff                   ; it's written to $4000 and down
+    sta got
+    lda saved_stack
+    tcs
+    sep #$30
+    cli
+    rts
+.endproc
+
+.proc stack_pointer
+    rep #$30
+    lda #$4433
+    sta SCRATCH + 5
+    pea SCRATCH
+    ldy #5
+    lda (1,s),y
+    sta got
+    pla
+    sep #$30
+    rts
+.endproc
+
+.proc block_moves
+    rep #$30
+    lda #$3412
+    sta SCRATCH
+    lda #1                      ; two bytes, up
+    ldx #SCRATCH
+    ldy #SCRATCH + $10
+    mvn #0, #0
+    lda #1                      ; and those on again, from the end down
+    ldx #SCRATCH + $11
+    ldy #SCRATCH + $21
+    mvp #0, #0
+    lda SCRATCH + $20
+    sta got
+    sep #$30
+    rts
+.endproc
+
+.proc bank_ignored
+    rep #$20
+    lda #$beef
+    sta SCRATCH
+    lda #SCRATCH
+    sta work
+    lda #$0012                  ; $123000, which is $3000 again
+    sta work + 2
+    lda [work]
+    sta got
+    sep #$20
+    rts
+.endproc
+
+.proc calls
+    stz got
+    stz got + 1
+    jsl add_1
+    ldx #2
+    jsr (table,x)
+    rts
+
+.add_1:
+    inc got
+    rtl
+.wrong:
+    rts
+.add_110:
+    lda #$10
+    tsb got
+    inc got + 1
+    rts
+.table:
+    .word wrong, add_110
+.endproc
+
+.proc pushes
+    rep #$20
+    lda #$1234
+    sta work
+    pei (work)
+    pea $1234
+    pla
+    sec
+    sbc 1,s                     ; 0 if they're the same
+    sta got
+    pla
+    per here
+.here:
+    pla
+    sec
+    sbc #here
+    ora got
+    sta got
+    sep #$20
+    rts
+.endproc
+
+; The registers are 16 bit while the kernal's interrupt runs. got is how many there were, or $ff.. if one changed them.
+.proc interrupts
+    wai                         ; so it's just had one
+    jsr RDTIM
+    sta before
+    rep #$30
+    lda #$1234
+    ldx #$5678
+    ldy #$9abc
+    wai
+    wai
+    wai
+    cmp #$1234
+    bne changed
+    cpx #$5678
+    bne changed
+    cpy #$9abc
+    bne changed
+    sep #$30
+    jsr RDTIM
+    sec
+    sbc before
+    sta got
+    stz got + 1
+    rts
+.changed:
+    .a16
+    .i16
+    lda #$ffff
+    sta got
+    sep #$30
+    rts
+.endproc
+
+; ---- clocks ----
+
+; Starts the timer from the top, so it can't get to 0 while something is being timed.
+.proc start_timer
+    sei
+    lda #$ff
+    sta T1
+    sta T1_HIGH
+    rts
+.endproc
+
+; got = before - after, less the clocks to read the timer: in x.
+.proc clocks
+    cli
+    stx got
+    sec
+    lda before
+    sbc after
+    sec
+    sbc got
+    sta got
+    stz got + 1
+    rts
+.endproc
+
+.const READ_8 = 7               ; from one read of the timer to the next: 3 to store it, and 4 to read it again
+.const READ_16 = 9              ; one more for each
+
+.proc time_lda8
+    jsr start_timer
+    lda T1
+    sta before
+    for (var i = 0; i < 8; i++)
+    {
+    lda $1234
+    }
+    lda T1
+    sta after
+    ldx #READ_8
+    jmp clocks
+.endproc
+
+; A 16 bit read of the timer has its low byte first, which is all that's wanted
+.proc time_lda16
+    jsr start_timer
+    rep #$20
+    lda T1
+    sta before
+    for (var i = 0; i < 8; i++)
+    {
+    lda $1234
+    }
+    lda T1
+    sep #$20
+    sta after
+    ldx #READ_16
+    jmp clocks
+.endproc
+
+    foreach (var (name, page) in new[] { ("time_page", 0x3000), ("time_page1", 0x3001) })
+    {
+.proc @(name)
+    jsr start_timer
+    pea @(page)
+    pld
+    lda T1
+    sta.w before                ; not the direct page, as it's moved
+    for (var i = 0; i < 8; i++)
+    {
+    lda.b $12
+    }
+    lda T1
+    sta.w after
+    pea $0000
+    pld
+    ldx #READ_8 + 1
+    jmp clocks
+.endproc
+    }
+
+.proc time_x8
+    jsr start_timer
+    ldx #$10
+    lda T1
+    sta before
+    for (var i = 0; i < 8; i++)
+    {
+    lda SCRATCH,x
+    }
+    lda T1
+    sta after
+    ldx #READ_8
+    jmp clocks
+.endproc
+
+.proc time_x16
+    jsr start_timer
+    rep #$10
+    ldx #$0010
+    lda T1
+    sta before
+    for (var i = 0; i < 8; i++)
+    {
+    lda SCRATCH,x
+    }
+    lda T1
+    sta after
+    sep #$10
+    ldx #READ_8
+    jmp clocks
+.endproc
+
+.proc time_inc
+    jsr start_timer
+    rep #$20
+    lda T1
+    sta before
+    for (var i = 0; i < 8; i++)
+    {
+    inc SCRATCH
+    }
+    lda T1
+    sep #$20
+    sta after
+    ldx #READ_16
+    jmp clocks
+.endproc
+
+.proc time_rep
+    jsr start_timer
+    lda T1
+    sta before
+    for (var i = 0; i < 8; i++)
+    {
+    rep #$01
+    xba
+    }
+    lda T1
+    sta after
+    ldx #READ_8
+    jmp clocks
+.endproc
+
+.proc time_jsl
+    jsr start_timer
+    lda T1
+    sta before
+    for (var i = 0; i < 8; i++)
+    {
+    jsl back
+    }
+    lda T1
+    sta after
+    ldx #READ_8
+    jmp clocks
+.back:
+    rtl
+.endproc
+
+.proc time_mvn
+    jsr start_timer
+    rep #$30
+    ldx #SCRATCH
+    ldy #SCRATCH + $40
+    lda T1
+    sta before
+    lda #7                      ; 8 bytes
+    mvn #0, #0
+    lda T1
+    sep #$30
+    sta after
+    ldx #READ_16 + 3            ; and the lda #7
+    jmp clocks
+.endproc
+
+; ---- the bus ----
+
+; The 65816 spends a clock adding x when that crosses a page. The address on the bus is half added up, and here that's the VIA's
+; timer. Reading that clears the flag to say the timer has finished, so if it's clear the VIA took it for a real read.
+.proc idle_load
+    jsr finish_timer
+    ldx #$ff
+    lda $9f05,x                 ; $a004, by way of $9f04
+    bra timer_flag
+.endproc
+
+.proc idle_store
+    jsr finish_timer
+    lda $a004
+    ldx #$ff
+    sta $9f05,x
+    bra timer_flag
+.endproc
+
+.proc timer_flag
+    lda VIA_FLAGS
+    and #$40
+    sta got
+    stz got + 1
+    cli
+    rts
+.endproc
+
+.proc finish_timer
+    sei
+    lda #$40                    ; no interrupt from it
+    sta $9f0e
+    sta T1
+    stz T1_HIGH
+    ldx #$40
+.wait:
+    dex
+    bne wait
+    rts
+.endproc
+
+; ---- VERA. DATA0 and DATA1 are at $10000 and $10001, both going up in twos ----
+
+.proc vera_ports
+    sei
+    lda #1
+    sta CTRL
+    sta ADDRx_L
+    stz ADDRx_M
+    lda #$21
+    sta ADDRx_H
+    stz CTRL
+    stz ADDRx_L
+    stz ADDRx_M
+    sta ADDRx_H
+    rts
+.endproc
+
+; DATA0 at $10000, going up by 1, with $11, $22 and $33 there
+.proc vera_bytes
+    jsr vera_ports
+    lda #$11
+    sta ADDRx_H
+    lda #$11
+    sta DATA0
+    lda #$22
+    sta DATA0
+    lda #$33
+    sta DATA0
+    stz ADDRx_L
+    rts
+.endproc
+
+.proc vera_store
+    jsr vera_ports
+    rep #$20
+    lda #$3412
+    sta DATA0
+    sep #$20
+    jsr vera_ports
+    lda DATA0
+    sta got
+    lda DATA1
+    sta got + 1
+    cli
+    rts
+.endproc
+
+.proc vera_load
+    jsr vera_ports
+    lda #$12
+    sta DATA0
+    lda #$34
+    sta DATA1
+    jsr vera_ports
+    rep #$20
+    lda DATA0
+    sta got
+    sep #$20
+    cli
+    rts
+.endproc
+
+.proc vera_idle
+    jsr vera_bytes
+    rep #$10
+    ldx #$0010
+    lda $9f13,x
+    sep #$10
+    lda ADDRx_L
+    sta got
+    stz got + 1
+    cli
+    rts
+.endproc
+
+; It's a read, a clock to change it, and a write, each at the next address. In native mode the middle one is another read, so the
+; second byte is as it was. In emulation mode it writes back what it read.
+.proc vera_inc
+    jsr vera_bytes
+    inc DATA0
+    jmp second_and_third
+.endproc
+
+.proc vera_inc_e
+    jsr vera_bytes
+    sec
+    xce
+    inc DATA0
+    clc
+    xce
+    jmp second_and_third
+.endproc
+
+.proc second_and_third
+    lda #1
+    sta ADDRx_L
+    lda DATA0
+    sta got
+    lda DATA0
+    sta got + 1
+    cli
+    rts
+.endproc
+
+; ---- the screen ----
+
+; Prints the text at x (low) and y (high), which ends with a 0. This has to run on a 65C02 too.
+.proc print
+    stx text
+    sty text + 1
+    ldy #0
+.next:
+    lda (text),y
+    beq done
+    jsr CHROUT
+    iny
+    bne next
+.done:
+    rts
+.endproc
+
+; Prints the number in x (low) and y (high)
+.proc print_hex
+    stx number
+    sty number + 1
+    lda number + 1
+    jsr two_digits
+    lda number
+
+.two_digits:
+    pha
+    lsr
+    lsr
+    lsr
+    lsr
+    jsr digit
+    pla
+    and #$0f
+.digit:
+    ora #$30
+    cmp #$3a
+    bcc print_digit
+    adc #6
+.print_digit:
+    jmp CHROUT
+.endproc
+
+.title:
+    .byte $93, $05, $0d
+    BM.Petscii("CHECKING THIS X16'S 65816 AGAINST BITMAGIC'S");
+.needs_65816:
+    BM.Petscii("THIS NEEDS A 65816, AND YOU HAVE A 65C02");
+.pass:
+    .byte $1e
+    BM.Petscii("PASS");
+.fail:
+    .byte $96                   ; light red
+    BM.Petscii("FAIL: $");
+.instead:
+    BM.Petscii(", EMULATOR $");
+.all_pass:
+    .byte $0d, $1e
+    BM.Petscii("ALL PASS");
+.some_fail:
+    .byte $0d, $96
+    BM.Petscii("SOME FAILED. THE LINES IN RED SAY WHAT THIS X16 DOES");
+
+.names:
+    for (var i = 0; i < checks.Length; i++)
+    {
+    .word name_@(i)
+    }
+.procs:
+    foreach (var check in checks)
+    {
+    .word @(check.Proc)
+    }
+.results:
+    foreach (var check in checks)
+    {
+    .word @(check.Wanted)
+    }
+
+    for (var i = 0; i < checks.Length; i++)
+    {
+.name_@(i):
+        if (checks[i].Proc == "0")
+        {
+    .byte $0d, $9f
+            BM.Petscii(checks[i].Name);
+        }
+        else
+        {
+    .byte $05
+            BM.Petscii(("  " + checks[i].Name + " ").PadRight(44, '.') + " ");
+        }
+    }
