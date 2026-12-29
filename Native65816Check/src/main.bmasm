@@ -57,18 +57,27 @@ BM.X16Header();
     .constvar byte after $2b
     .constvar byte entry $2c
     .constvar byte failed $2d
-    .constvar ushort number $2e
+    .constvar byte skipped $2f
+    .constvar ushort number $34
+    .constvar ushort different $36
     .constvar ushort work $30   ; and the two bytes after, for a long pointer
 
+; The kernal is only called in emulation mode, and each check runs in native mode with interrupts off. A ROM that's older than
+; R47 crashes if there's an interrupt in native mode.
 .proc main
+    sei
     clc                         ; to native mode. A 65C02 does nothing for the xce, and the carry stays clear
     xce
     bcs is_65816
+    cli
     ldx #<needs_65816
     ldy #>needs_65816
     jmp print
 
 .is_65816:
+    sec                         ; and back
+    xce
+    cli
     ldx #<title
     ldy #>title
     jsr print
@@ -87,14 +96,33 @@ BM.X16Header();
     ora procs+1,x
     beq carry_on                ; a heading
 
+    sei
+    clc
+    xce
+    stz skipped
     jsr (procs,x)
 
     ldx entry
     rep #$20
     lda results,x
     sta wanted
-    cmp got
+    eor got
+    sta different
     sep #$20
+    sec
+    xce
+    cli
+
+    lda skipped
+    beq compare
+    ldx #<not_checked
+    ldy #>not_checked
+    jsr print
+    bra carry_on
+
+.compare:
+    lda different
+    ora different + 1
     bne wrong
 
     ldx #<pass
@@ -133,13 +161,10 @@ BM.X16Header();
     ldx #<some_fail
     ldy #>some_fail
 .print_end:
-    jsr print
-    sec                         ; back to emulation mode for BASIC
-    xce
-    rts
+    jmp print
 .endproc
 
-; ---- the CPU. Each is called in native mode with 8 bit registers, and leaves got ----
+; ---- the CPU. Each is called in native mode with 8 bit registers and interrupts off, and leaves got ----
 
 .proc a_keeps
     rep #$20
@@ -189,7 +214,6 @@ BM.X16Header();
 .endproc
 
 .proc stack_moves
-    sei                         ; the kernal's interrupt needs the stack in page 1
     rep #$30
     tsc
     sta saved_stack
@@ -201,7 +225,6 @@ BM.X16Header();
     lda saved_stack
     tcs
     sep #$30
-    cli
     rts
 .endproc
 
@@ -296,6 +319,22 @@ BM.X16Header();
 
 ; The registers are 16 bit while the kernal's interrupt runs. got is how many there were, or $ff.. if one changed them.
 .proc interrupts
+    lda ROM_BANK                ; the kernal's native interrupt has always been at $e9e9, and older ones don't have it
+    pha
+    stz ROM_BANK
+    rep #$20
+    lda $ffee
+    cmp #$e9e9
+    sep #$20
+    beq can_interrupt
+    inc skipped
+.can_interrupt:
+    pla
+    sta ROM_BANK
+    lda skipped
+    bne done
+
+    cli
     wai                         ; so it's just had one
     jsr RDTIM
     sta before
@@ -313,11 +352,13 @@ BM.X16Header();
     cpy #$9abc
     bne changed
     sep #$30
+    sei
     jsr RDTIM
     sec
     sbc before
     sta got
     stz got + 1
+.done:
     rts
 .changed:
     .a16
@@ -325,6 +366,7 @@ BM.X16Header();
     lda #$ffff
     sta got
     sep #$30
+    sei
     rts
 .endproc
 
@@ -332,7 +374,6 @@ BM.X16Header();
 
 ; Starts the timer from the top, so it can't get to 0 while something is being timed.
 .proc start_timer
-    sei
     lda #$ff
     sta T1
     sta T1_HIGH
@@ -341,7 +382,6 @@ BM.X16Header();
 
 ; got = before - after, less the clocks to read the timer: in x.
 .proc clocks
-    cli
     stx got
     sec
     lda before
@@ -527,12 +567,10 @@ BM.X16Header();
     and #$40
     sta got
     stz got + 1
-    cli
     rts
 .endproc
 
 .proc finish_timer
-    sei
     lda #$40                    ; no interrupt from it
     sta $9f0e
     sta T1
@@ -547,7 +585,6 @@ BM.X16Header();
 ; ---- VERA. DATA0 and DATA1 are at $10000 and $10001, both going up in twos ----
 
 .proc vera_ports
-    sei
     lda #1
     sta CTRL
     sta ADDRx_L
@@ -587,22 +624,31 @@ BM.X16Header();
     sta got
     lda DATA1
     sta got + 1
-    cli
     rts
 .endproc
 
+; Four in a row, as a VERA that gets this wrong can still get the first one right. got is the last.
 .proc vera_load
     jsr vera_ports
-    lda #$12
-    sta DATA0
+    ldx #4
+.next:
+    stx DATA0                   ; 4, 3, 2 and then $12 in the even bytes, and $34 in the odd ones
     lda #$34
     sta DATA1
+    dex
+    bne next
+    lda #$06
+    sta ADDRx_L
+    lda #$12
+    sta DATA0
     jsr vera_ports
     rep #$20
     lda DATA0
+    lda DATA0
+    lda DATA0
+    lda DATA0
     sta got
     sep #$20
-    cli
     rts
 .endproc
 
@@ -615,7 +661,6 @@ BM.X16Header();
     lda ADDRx_L
     sta got
     stz got + 1
-    cli
     rts
 .endproc
 
@@ -644,7 +689,6 @@ BM.X16Header();
     sta got
     lda DATA0
     sta got + 1
-    cli
     rts
 .endproc
 
@@ -699,6 +743,9 @@ BM.X16Header();
 .pass:
     .byte $1e
     BM.Petscii("PASS");
+.not_checked:
+    .byte $9e
+    BM.Petscii("NOT CHECKED, NEEDS AN R47 ROM");
 .fail:
     .byte $96                   ; light red
     BM.Petscii("FAIL: $");
